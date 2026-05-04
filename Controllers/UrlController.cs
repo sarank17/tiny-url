@@ -30,7 +30,7 @@ namespace tiny_url.Controllers
             {
                 id = newUrl.Id,
                 originalUrl = newUrl.OriginalUrl,
-                shortUrl = fullShortUrl, // This is the clickable link for your Angular UI
+                shortUrl = fullShortUrl,
                 shortCode = newUrl.ShortCode,
                 isPrivate = newUrl.IsPrivate,
                 clickCount = newUrl.ClickCount,

@@ -39,7 +39,7 @@ Log.Logger = new LoggerConfiguration()
         restrictedToMinimumLevel: LogEventLevel.Information,
         storageContainerName: "app-tinyurl-logs",
         storageFileName: "{yyyy}/{MM}/{dd}/log.txt",
-        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Properties:j}{NewLine}{Exception}" // Added {Properties:j} to see custom fields
+        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Properties:j}{NewLine}{Exception}"
     )
     .CreateLogger();
 
@@ -50,49 +50,25 @@ var app = builder.Build();
 app.Use(async (context, next) =>
 {
     context.Request.EnableBuffering();
+
+    using var reader = new StreamReader(
+        context.Request.Body,
+        Encoding.UTF8,
+        leaveOpen: true);
+
+    var requestBody = await reader.ReadToEndAsync();
+
+    context.Items["RequestPayload"] = requestBody;
+
+    context.Request.Body.Position = 0;
+
     await next();
-});
-
-app.Use(async (context, next) =>
-{
-    var originalBodyStream = context.Response.Body;
-    using var responseBody = new MemoryStream();
-    context.Response.Body = responseBody;
-
-    await next();
-
-    context.Response.Body.Seek(0, SeekOrigin.Begin);
-    var responseText = await new StreamReader(context.Response.Body).ReadToEndAsync();
-    context.Response.Body.Seek(0, SeekOrigin.Begin);
-    context.Items["ResponseBody"] = responseText;
-
-    await responseBody.CopyToAsync(originalBodyStream);
-});
-
-app.UseSerilogRequestLogging(options =>
-{
-    options.MessageTemplate = "HTTP {RequestMethod} {RequestPath} responded {StatusCode} in {Elapsed:0.0000} ms";
-    options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
-    {
-        var request = httpContext.Request;
-        request.Body.Position = 0;
-        using (var reader = new StreamReader(request.Body, Encoding.UTF8, leaveOpen: true))
-        {
-            var body = reader.ReadToEnd();
-            diagnosticContext.Set("RequestPayload", body);
-            request.Body.Position = 0;
-        }
-        if (httpContext.Items.TryGetValue("ResponseBody", out var responseBody))
-        {
-            diagnosticContext.Set("Response", responseBody);
-        }
-    };
 });
 
 app.MapOpenApi();
 app.UseSwagger();
 app.UseSwaggerUI(options => {
-    options.RoutePrefix = string.Empty;
+    options.SwaggerEndpoint("/swagger/v1/swagger.json", "v1");
 });
 
 using (var scope = app.Services.CreateScope())
@@ -113,6 +89,39 @@ using (var scope = app.Services.CreateScope())
 app.UseHttpsRedirection();
 app.UseCors();
 app.UseAuthorization();
+
+app.UseSerilogRequestLogging(options =>
+{
+    options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
+    {
+        if (httpContext.Items.TryGetValue("ResponsePayload", out var responsePayload))
+        {
+            diagnosticContext.Set("ResponsePayload", responsePayload);
+        }
+
+        if (httpContext.Items.TryGetValue("RequestPayload", out var requestPayload))
+        {
+            diagnosticContext.Set("RequestPayload", requestPayload);
+        }
+    };
+});
+
+app.Use(async (context, next) => {
+    var originalBodyStream = context.Response.Body;
+    using var responseBody = new MemoryStream();
+    context.Response.Body = responseBody;
+
+    await next();
+
+    context.Response.Body.Seek(0, SeekOrigin.Begin);
+    var responseText = await new StreamReader(context.Response.Body).ReadToEndAsync();
+    context.Response.Body.Seek(0, SeekOrigin.Begin);
+
+    context.Items["ResponsePayload"] = responseText;
+
+    await responseBody.CopyToAsync(originalBodyStream);
+});
+
 app.MapControllers();
 
 app.Run();
